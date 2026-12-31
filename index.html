@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quote Desk — a claim checker that will not show support it cannot quote</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #151a22;
+    --line: #232a35;
+    --text: #e7ecf3;
+    --muted: #8b97a8;
+    --ok: #2ea043;
+    --warn: #b7871f;
+    --stop: #b3402f;
+    --accent: #6ea8fe;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 48px 20px 80px; }
+  header h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  header p { color: var(--muted); margin: 0 0 28px; max-width: 60ch; }
+  form { display: flex; gap: 10px; }
+  input[type="text"] {
+    flex: 1; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); font-size: 16px;
+  }
+  input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button {
+    padding: 14px 20px; border-radius: 10px; border: 1px solid var(--line);
+    background: #1f6feb; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: progress; }
+  .examples { margin: 14px 0 30px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip-example {
+    font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 12px; cursor: pointer;
+  }
+  .chip-example:hover { color: var(--text); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; margin-top: 8px; }
+  .verdict { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 6px 12px; border-radius: 999px; }
+  .v-supported { background: rgba(46,160,67,.16); color: #5fd07a; }
+  .v-partial { background: rgba(183,135,31,.18); color: #e0b453; }
+  .v-withheld { background: rgba(179,64,47,.18); color: #ef8b78; }
+  .reason { color: var(--muted); margin: 14px 0 0; }
+  blockquote { margin: 18px 0 0; padding: 14px 16px; border-left: 3px solid var(--accent); background: #11161d; border-radius: 0 8px 8px 0; }
+  blockquote p { margin: 0; }
+  .source { margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .source a { color: var(--accent); text-decoration: none; }
+  .why { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 13px; }
+  .why div span { color: var(--muted); display: block; margin-bottom: 6px; }
+  .tag { display: inline-block; margin: 0 4px 4px 0; padding: 2px 8px; border-radius: 6px; background: #1b222c; border: 1px solid var(--line); }
+  .tag.miss { color: #ef8b78; }
+  details { margin-top: 18px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  .runner { border-top: 1px solid var(--line); padding: 12px 0; font-size: 14px; color: #c3ccd9; }
+  .runner small { color: var(--muted); display: block; margin-top: 4px; }
+  .foot { margin-top: 22px; font-size: 13px; color: var(--muted); }
+  .empty { color: var(--muted); margin-top: 24px; }
+  .err { color: #ef8b78; margin-top: 20px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Quote Desk</h1>
+    <p>Write a claim. It searches open-access literature, finds the closest sentence, and shows it to you with the source. If the quote does not carry the claim, you get a hold and the reason, not a maybe.</p>
+  </header>
+
+  <form id="form">
+    <input id="claim" type="text" autocomplete="off" placeholder="e.g. GLP-1 receptor agonists reduce heart failure hospitalisation" />
+    <button id="go" type="submit">Check the claim</button>
+  </form>
+
+  <div class="examples">
+    <span class="chip-example" data-c="Physical activity reduces all-cause mortality">Exercise and mortality</span>
+    <span class="chip-example" data-c="Vitamin D supplementation reduces respiratory tract infections by 90 percent">A wrong number</span>
+    <span class="chip-example" data-c="Chocolate consumption triples IQ in teenagers">Nonsense</span>
+  </div>
+
+  <div id="out"></div>
+  <div class="foot">Every verdict is deterministic: term coverage plus a number check against the quoted sentence. No model writes the answer, so nothing here can be invented.</div>
+</div>
+
+<script>
+const out = document.getElementById('out');
+const claimEl = document.getElementById('claim');
+const goEl = document.getElementById('go');
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function render(d) {
+  const label = { supported: 'Supported by a quote', partial: 'Partly matched', withheld: 'Held back' }[d.verdict];
+  const cls = 'v-' + d.verdict;
+  const showQuote = d.best && d.verdict !== 'withheld';
+  const quote = showQuote ? `<blockquote><p>&ldquo;${esc(d.best.sentence)}&rdquo;</p></blockquote>` : '';
+  const src = showQuote ? `<div class="source">
+      ${esc(d.best.source.title)}<br />
+      ${esc(d.best.source.journal)} ${esc(d.best.source.year)} ${d.best.source.pmid ? '&middot; PMID ' + esc(d.best.source.pmid) : ''}
+      &middot; <a href="${esc(d.best.source.url)}" target="_blank" rel="noopener">open the source</a>
+    </div>` : '';
+  const why = showQuote ? `<div class="why">
+      <div><span>terms the quote carries</span>${d.best.matched.map((t) => `<i class="tag">${esc(t)}</i>`).join('') || '<i class="tag">none</i>'}</div>
+      <div><span>terms it does not</span>${(d.best.missing.length ? d.best.missing : d.best.missingNumbers).map((t) => `<i class="tag miss">${esc(t)}</i>`).join('') || '<i class="tag">nothing missing</i>'}</div>
+    </div>` : '';
+  const closest = (d.verdict === 'withheld' && d.best) ? [d.best].concat(d.runnersUp || []) : (d.runnersUp || []);
+  const runners = closest.length ? `<details${d.verdict === 'withheld' ? ' open' : ''}><summary>${d.verdict === 'withheld' ? 'the closest sentence, for reference only' : closest.length + ' other quote(s) that came close'}</summary>
+      ${closest.map((r) => `<div class="runner">&ldquo;${esc(r.sentence)}&rdquo;<small>${Math.round(r.coverage * 100)}% of the claim's terms &middot; ${esc(r.source.journal)} ${esc(r.source.year)}</small></div>`).join('')}
+    </details>` : '';
+
+  out.innerHTML = `<div class="card">
+    <span class="verdict ${cls}">${esc(label)}</span>
+    <p class="reason">${esc(d.reason)}</p>
+    ${quote}${src}${why}${runners}
+    <div class="foot">Checked ${d.abstractsChecked} abstract(s), found ${d.checkedCount} quotable sentence(s) &middot; ${d.tookMs} ms</div>
+  </div>`;
+}
+
+async function check(claim) {
+  if (!claim.trim()) return;
+  goEl.disabled = true;
+  out.innerHTML = '<p class="empty">Searching Europe PMC and reading the abstracts&hellip;</p>';
+  try {
+    const r = await fetch('/api/check?claim=' + encodeURIComponent(claim));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Request failed');
+    render(d);
+  } catch (e) {
+    out.innerHTML = `<p class="err">${esc(e.message)}</p>`;
+  } finally {
+    goEl.disabled = false;
+  }
+}
+
+document.getElementById('form').addEventListener('submit', (e) => { e.preventDefault(); check(claimEl.value); });
+document.querySelectorAll('.chip-example').forEach((c) => c.addEventListener('click', () => { claimEl.value = c.dataset.c; check(c.dataset.c); }));
+
+const preset = new URLSearchParams(location.search).get('claim');
+if (preset) { claimEl.value = preset; check(preset); }
+</script>
+</body>
+</html>

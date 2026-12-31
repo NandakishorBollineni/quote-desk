@@ -1,0 +1,9 @@
+{
+  "name": "quote-desk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A claim checker that will not show support it cannot quote.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
