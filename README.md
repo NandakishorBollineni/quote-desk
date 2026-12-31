@@ -2,6 +2,8 @@
 
 A claim checker that will not show support it cannot quote.
 
+Live: https://quote-desk-j0v6.onrender.com
+
 Write a claim. The server searches open-access literature (Europe PMC), pulls the
 abstracts, splits them into sentences, and finds the sentence that carries the most
 of the claim's terms. You get that sentence, its source, and a verdict:
